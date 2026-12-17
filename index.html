@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Xiaolongbao Catch 小籠包</title>
+<meta name="claude:search" content="A cute arcade catch game. Slide a bamboo steamer left and right to catch falling kawaii xiaolongbao soup dumplings, grab golden ones, siu mai and egg tarts for bonus points, dodge chilies, and grab bubble tea and chopstick power-ups that slow time or widen the steamer, with cute synthesized sound effects. Pastel look, five hearts, combo scoring, and a saved best score. Similar to simple fruit-catching games.">
+<style>
+:root{--bg:#fdeef0;--ink:#4a3a35;--card:#fffaf2;--acc:#ff7b92;--accink:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#241a1d;--ink:#f6e9e4;--card:#3a2a2e;--acc:#ff8aa0;--accink:#2a1015}}
+:root[data-theme="dark"]{--bg:#241a1d;--ink:#f6e9e4;--card:#3a2a2e;--acc:#ff8aa0;--accink:#2a1015}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI","PingFang HK",sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#wrap{position:relative;width:min(100vw,calc((100dvh - 24px) * 360 / 560));aspect-ratio:360/560}
+canvas{width:100%;height:100%;display:block;border-radius:22px;box-shadow:0 8px 30px rgba(120,60,70,.25);touch-action:none}
+#ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(255,240,235,.78);border-radius:22px;color:#4a3a35}
+#ov h1{margin:0 0 4px;font-size:30px;line-height:1.1}
+#ov .zh{font-size:20px;margin-bottom:14px;opacity:.8}
+#ov p{margin:4px 0 14px;max-width:260px}
+#ov button{border:0;background:#ff7b92;color:#fff;font:inherit;font-weight:700;font-size:18px;padding:12px 30px;border-radius:99px;cursor:pointer;box-shadow:0 4px 0 #d85a73}
+#ov button:active{transform:translateY(3px);box-shadow:0 1px 0 #d85a73}
+.big{font-size:44px;font-weight:800;margin:0}
+.hide{display:none!important}
+#mute{position:absolute;top:40px;right:8px;z-index:2;width:36px;height:36px;border:0;border-radius:50%;background:rgba(255,255,255,.7);font-size:18px;cursor:pointer;padding:0}
+</style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ff7b92">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Xiaolongbao">
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="360" height="560"></canvas>
+  <button id="mute" aria-label="Toggle sound">🔊</button>
+  <div id="ov">
+    <h1>Xiaolongbao Catch</h1>
+    <div class="zh">小籠包</div>
+    <p id="msg">Slide to move the steamer. Catch dumplings, siu mai (+10) and egg tarts (triple points), and dodge the chilies! Bubble tea 🧋 slows time and chopsticks 🥢 widen your steamer.</p>
+    <button id="go">Play</button>
+  </div>
+</div>
+<script>
+var W=360,H=560,cv=document.getElementById("c"),g=cv.getContext("2d");
+var ov=document.getElementById("ov"),msg=document.getElementById("msg"),go=document.getElementById("go");
+var st="ready",x=W/2,items=[],pops=[],score=0,lives=5,combo=0,spawn=0,time=0,clock=0,bump=0,best=0;
+try{best=+localStorage.getItem("xlbBest")||0}catch(e){}
+var slow=0,wide=0;
+var ac=null,muted=false;
+try{muted=localStorage.getItem("xlbMute")==="1"}catch(e){}
+function initAudio(){if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}if(ac&&ac.state==="suspended")ac.resume()}
+function tone(f,d,type,vol,to,delay){
+  if(!ac||muted)return;
+  var t0=ac.currentTime+(delay||0),o=ac.createOscillator(),gn=ac.createGain();
+  o.type=type||"sine";o.frequency.setValueAtTime(f,t0);
+  if(to)o.frequency.exponentialRampToValueAtTime(to,t0+d);
+  gn.gain.setValueAtTime(0.0001,t0);gn.gain.exponentialRampToValueAtTime(vol||.15,t0+.01);
+  gn.gain.exponentialRampToValueAtTime(0.0001,t0+d);
+  o.connect(gn);gn.connect(ac.destination);o.start(t0);o.stop(t0+d+.02)
+}
+function seq(a,d,type,vol,gap){a.forEach(function(f,i){tone(f,d,type,vol,0,i*gap)})}
+function sfx(n){
+  if(n==="xlb"){var f=520+Math.min(combo,12)*35;tone(f,.12,"sine",.18,f*1.5)}
+  else if(n==="gold")seq([784,988,1175,1568],.14,"triangle",.14,.06);
+  else if(n==="siumai")seq([523,659,784,1047,784,1047,1319],.12,"triangle",.15,.07);
+  else if(n==="tart")seq([659,784,1047],.18,"square",.07,.1);
+  else if(n==="chili")tone(180,.3,"sawtooth",.12,60);
+  else if(n==="miss")tone(420,.22,"sine",.14,200);
+  else if(n==="over")seq([523,440,370,262],.25,"triangle",.14,.18);
+  else if(n==="start")seq([523,659,784],.12,"sine",.14,.08);
+  else if(n==="power")seq([392,523,659,784,988],.1,"sine",.14,.06)
+}
+var mb=document.getElementById("mute");
+function mi(){mb.textContent=muted?"🔇":"🔊"}
+mb.onclick=function(){muted=!muted;try{localStorage.setItem("xlbMute",muted?"1":"0")}catch(e){}mi();if(!muted){initAudio();sfx("start")}};
+mi();
+var mus={step:0,next:0};
+var MEL=[659,784,880,784,659,587,523,0, 587,659,784,659,587,523,440,0, 659,784,880,1047,880,784,659,784, 880,784,659,587,523,587,523,0];
+var BASS=[131,98,110,82,131,98,110,98];
+function musTick(){
+  if(!ac||muted||st!=="play"){mus.next=0;return}
+  var now=ac.currentTime;
+  if(mus.next<now)mus.next=now+.05;
+  var sd=slow>0?.27:.2;
+  while(mus.next<now+.3){
+    var i=mus.step%32,n=MEL[i],dl=mus.next-now;
+    if(n)tone(n,sd*.9,"triangle",.06,0,dl);
+    if(i%4===0)tone(BASS[i>>2],sd*3.2,"sine",.09,0,dl);
+    mus.next+=sd;mus.step++
+  }
+}
+setInterval(musTick,100);
+function start(){initAudio();mus.step=0;mus.next=0;slow=0;wide=0;items=[];pops=[];score=0;lives=5;combo=0;spawn=0;time=0;x=W/2;st="play";ov.classList.add("hide");sfx("start")}
+function over(){
+  st="over";var nb=score>best;sfx("over");
+  if(nb){best=score;try{localStorage.setItem("xlbBest",best)}catch(e){}}
+  msg.innerHTML='<span class="big">'+score+'</span><br>'+(nb?"New best! 🎉":"Best: "+best);
+  go.textContent="Play again";ov.classList.remove("hide")
+}
+go.onclick=start;
+function pop(t,px,py,c){pops.push({t:t,x:px,y:py,a:1,c:c||"#d85a73"})}
+function addItem(){
+  var r=Math.random(),t=r<.12?"chili":r<.19?"gold":r<.25?"siumai":r<.33?"tart":r<.36?"boba":r<.39?"wide":"xlb";
+  items.push({t:t,x:30+Math.random()*(W-60),y:-30,v:95+Math.min(time*4,170)+Math.random()*30,ph:Math.random()*6})
+}
+function move(e){var r=cv.getBoundingClientRect();x=Math.max(46,Math.min(W-46,(e.clientX-r.left)/r.width*W))}
+cv.addEventListener("pointermove",move);
+cv.addEventListener("pointerdown",move);
+addEventListener("keydown",function(e){
+  if(e.key==="ArrowLeft")x=Math.max(46,x-22);
+  if(e.key==="ArrowRight")x=Math.min(W-46,x+22);
+  if((e.key==="Enter"||e.key===" ")&&st!=="play")start()
+});
+function update(dt){
+  clock+=dt;if(bump>0)bump=Math.max(0,bump-dt*40);
+  pops.forEach(function(p){p.y-=40*dt;p.a-=dt*1.1});pops=pops.filter(function(p){return p.a>0});
+  if(st!=="play")return;
+  time+=dt;spawn-=dt*(slow>0?.6:1);slow=Math.max(0,slow-dt);wide=Math.max(0,wide-dt);
+  if(spawn<=0){addItem();spawn=Math.max(.45,1.1-time*.012)}
+  items.forEach(function(it){it.y+=it.v*dt*(slow>0?.45:1);it.ph+=dt*3});
+  items=items.filter(function(it){
+    if(it.y>462&&it.y<495&&Math.abs(it.x-x)<(wide>0?78:50)){
+      bump=8;
+      if(it.t==="boba"){slow=6;sfx("power");pop("Slow time! 🧋",it.x,470,"#b07a4a")}else if(it.t==="wide"){wide=8;sfx("power");pop("Big steamer! 🥢",it.x,470,"#4a9a5a")}else if(it.t==="chili"){lives--;combo=0;sfx("chili");pop("Ouch! 🔥",it.x,470,"#e0402a")}
+      else{
+        combo++;var base=1+Math.floor(combo/5),pts=it.t==="gold"?5:it.t==="siumai"?10:it.t==="tart"?base*3:base;score+=pts;sfx(it.t);
+        pop(it.t==="tart"?"Tart x3! +"+pts:it.t==="siumai"?"Siu mai! +10":"+"+pts,it.x,470,it.t==="xlb"?"#d85a73":"#e0a000")
+      }
+      return false
+    }
+    if(it.y>H+20){
+      if(it.t!=="chili"&&it.t!=="boba"&&it.t!=="wide"){lives--;combo=0;sfx("miss");pop("Cold... 💧",Math.max(40,Math.min(W-40,it.x)),H-40,"#5b8fb9")}
+      return false
+    }
+    return true
+  });
+  if(lives<=0)over()
+}
+function dumpling(cx,cy,r,gold,ph){
+  g.save();g.translate(cx,cy);g.rotate(Math.sin(ph)*.15);
+  g.fillStyle=gold?"#ffe08a":"#fff6e6";g.strokeStyle=gold?"#e0a000":"#e8c9a0";g.lineWidth=2.5;
+  g.beginPath();g.ellipse(0,0,r,r*.85,0,0,7);g.fill();g.stroke();
+  g.lineWidth=2;g.beginPath();
+  for(var i=-3;i<=3;i++){g.moveTo(0,-r*.62);g.quadraticCurveTo(i*r*.14,-r*.45,i*r*.3,-r*.22)}
+  g.stroke();
+  g.fillStyle=g.strokeStyle;g.beginPath();g.arc(0,-r*.7,r*.13,0,7);g.fill();
+  g.fillStyle="#4a3a35";
+  g.beginPath();g.arc(-r*.3,r*.1,r*.08,0,7);g.arc(r*.3,r*.1,r*.08,0,7);g.fill();
+  g.fillStyle="rgba(255,120,150,.55)";
+  g.beginPath();g.ellipse(-r*.52,r*.3,r*.14,r*.08,0,0,7);g.ellipse(r*.52,r*.3,r*.14,r*.08,0,0,7);g.fill();
+  g.strokeStyle="#4a3a35";g.lineWidth=2;g.beginPath();g.arc(0,r*.22,r*.12,.2*Math.PI,.8*Math.PI);g.stroke();
+  g.restore()
+}
+function face(fy,s){
+  g.fillStyle="#4a3a35";g.beginPath();g.arc(-8*s,fy,2.3*s,0,7);g.arc(8*s,fy,2.3*s,0,7);g.fill();
+  g.fillStyle="rgba(255,120,150,.55)";g.beginPath();g.ellipse(-14*s,fy+6*s,4*s,2.5*s,0,0,7);g.ellipse(14*s,fy+6*s,4*s,2.5*s,0,0,7);g.fill();
+  g.strokeStyle="#4a3a35";g.lineWidth=1.8;g.beginPath();g.arc(0,fy+3*s,4*s,.2*Math.PI,.8*Math.PI);g.stroke()
+}
+function siumai(cx,cy,ph){
+  g.save();g.translate(cx,cy);g.rotate(Math.sin(ph)*.12);
+  g.fillStyle="#f9dd8a";g.strokeStyle="#d9b04a";g.lineWidth=2.5;
+  g.beginPath();g.roundRect(-24,-10,48,36,12);g.fill();g.stroke();
+  g.fillStyle="#e8a27d";g.beginPath();g.ellipse(0,-10,24,8,0,0,7);g.fill();g.stroke();
+  g.fillStyle="#ff8a3d";g.beginPath();g.arc(0,-11,5,0,7);g.fill();
+  face(8,1);g.restore()
+}
+function tart(cx,cy,ph){
+  g.save();g.translate(cx,cy);g.rotate(Math.sin(ph)*.12);
+  g.fillStyle="#e8b25f";g.strokeStyle="#c98a35";g.lineWidth=2.5;
+  g.beginPath();g.moveTo(-25,-6);g.lineTo(-18,22);g.lineTo(18,22);g.lineTo(25,-6);g.closePath();g.fill();g.stroke();
+  g.lineWidth=1.5;for(var i=-2;i<=2;i++){g.beginPath();g.moveTo(i*9,2);g.lineTo(i*7,21);g.stroke()}
+  g.fillStyle="#e8b25f";g.lineWidth=2.5;g.beginPath();g.ellipse(0,-6,25,8,0,0,7);g.fill();g.stroke();
+  g.fillStyle="#ffd84a";g.beginPath();g.ellipse(0,-6,20,6,0,0,7);g.fill();
+  g.fillStyle="rgba(255,255,255,.6)";g.beginPath();g.ellipse(-7,-8,6,2,0,0,7);g.fill();
+  face(10,1);g.restore()
+}
+function draw(){
+  var bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,"#ffe6ea");bg.addColorStop(1,"#fff3da");
+  g.fillStyle=bg;g.fillRect(0,0,W,H);
+  g.fillStyle="rgba(255,255,255,.4)";
+  for(var i=0;i<6;i++){
+    var sy=H-((clock*22+i*100)%H),sx=(i*67+Math.sin(clock+i)*22+30)%W;
+    g.beginPath();g.arc(sx,sy,26+i*3,0,7);g.fill()
+  }
+  items.forEach(function(it){
+    if(it.t==="chili"||it.t==="boba"||it.t==="wide"){g.font="34px serif";g.textAlign="center";g.textBaseline="middle";g.fillText(it.t==="boba"?"🧋":it.t==="wide"?"🥢":"🌶️",it.x,it.y)}
+    else if(it.t==="siumai")siumai(it.x,it.y,it.ph);else if(it.t==="tart")tart(it.x,it.y,it.ph);else{dumpling(it.x,it.y,24,it.t==="gold",it.ph);if(it.t==="gold"){g.font="16px serif";g.textAlign="center";g.fillText("✨",it.x+22,it.y-22)}}
+  });
+  var by=490+bump,bs=wide>0?1.55:1;g.save();g.translate(x,0);g.scale(bs,1);g.translate(-x,0);
+  g.fillStyle="#e3b977";g.beginPath();g.roundRect(x-50,by,100,52,10);g.fill();
+  g.strokeStyle="#c99a55";g.lineWidth=2;
+  for(var k=1;k<=3;k++){g.beginPath();g.moveTo(x-50,by+k*13);g.lineTo(x+50,by+k*13);g.stroke()}
+  g.fillStyle="#c99a55";g.beginPath();g.roundRect(x-57,by-6,114,12,6);g.fill();
+  g.fillStyle="#9ccf8f";g.beginPath();g.ellipse(x,by-6,42,5,0,0,7);g.fill();g.restore();
+  g.textAlign="center";g.font="bold 20px system-ui,sans-serif";g.fillStyle="#4a3a35";
+  pops.forEach(function(p){g.globalAlpha=Math.max(0,p.a);g.fillStyle=p.c;g.fillText(p.t,p.x,p.y)});
+  g.globalAlpha=1;
+  g.textAlign="left";g.font="bold 22px system-ui,sans-serif";g.fillStyle="#4a3a35";g.fillText("Score "+score,14,28);g.font="bold 13px system-ui,sans-serif";if(slow>0)g.fillText("🧋 "+Math.ceil(slow)+"s",14,50);if(wide>0)g.fillText("🥢 "+Math.ceil(wide)+"s",slow>0?70:14,50);
+  g.textAlign="right";g.font="18px serif";g.fillText("♥".repeat(Math.max(0,lives)),W-14,28);
+  if(combo>=3&&st==="play"){g.textAlign="center";g.font="bold 15px system-ui,sans-serif";g.fillStyle="#d85a73";g.fillText("Combo x"+combo,W/2,52)}
+}
+var last=0;
+function loop(t){var dt=Math.min(.05,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script>
+<script>if("serviceWorker"in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}</script>
+</body>
+</html>
