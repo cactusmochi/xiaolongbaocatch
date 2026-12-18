@@ -21,6 +21,12 @@ canvas{width:100%;height:100%;display:block;border-radius:22px;box-shadow:0 8px 
 #ov button{border:0;background:#ff7b92;color:#fff;font:inherit;font-weight:700;font-size:18px;padding:12px 30px;border-radius:99px;cursor:pointer;box-shadow:0 4px 0 #d85a73}
 #ov button:active{transform:translateY(3px);box-shadow:0 1px 0 #d85a73}
 .big{font-size:44px;font-weight:800;margin:0}
+#entry{margin:0 0 10px;display:flex;align-items:center;justify-content:center}
+#ov input{font:inherit;font-size:16px;padding:8px 12px;border:2px solid #ffb3c4;border-radius:99px;width:150px;text-align:center;margin-right:6px;user-select:text;-webkit-user-select:text;background:#fff;color:#4a3a35}
+#ov #sv{font-size:15px;padding:8px 14px;box-shadow:0 3px 0 #d85a73}
+#lb{margin-top:14px;width:220px;font-size:14px}
+.lbh{font-weight:800;margin-bottom:4px}
+.lbr{display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px dashed rgba(74,58,53,.2)}
 .hide{display:none!important}
 #mute{position:absolute;top:40px;right:8px;z-index:2;width:36px;height:36px;border:0;border-radius:50%;background:rgba(255,255,255,.7);font-size:18px;cursor:pointer;padding:0}
 </style>
@@ -39,7 +45,9 @@ canvas{width:100%;height:100%;display:block;border-radius:22px;box-shadow:0 8px 
     <h1>Xiaolongbao Catch</h1>
     <div class="zh">小籠包</div>
     <p id="msg">Slide to move the steamer. Catch dumplings, siu mai (+10) and egg tarts (triple points), and dodge the chilies! Bubble tea 🧋 slows time and chopsticks 🥢 widen your steamer.</p>
+    <div id="entry" class="hide"><input id="nm" maxlength="12" placeholder="Your name" autocomplete="off"><button id="sv">Save score</button></div>
     <button id="go">Play</button>
+    <div id="lb"></div>
   </div>
 </div>
 <script>
@@ -50,7 +58,13 @@ try{best=+localStorage.getItem("xlbBest")||0}catch(e){}
 var slow=0,wide=0;
 var ac=null,muted=false;
 try{muted=localStorage.getItem("xlbMute")==="1"}catch(e){}
-function initAudio(){if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}if(ac&&ac.state==="suspended")ac.resume()}
+var sil=null;
+function initAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}
+  if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(ac&&ac.state!=="running"){try{ac.resume()}catch(e){}}
+  if(!sil){try{sil=new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");sil.loop=true;sil.play().catch(function(){})}catch(e){}}
+}
 function tone(f,d,type,vol,to,delay){
   if(!ac||muted)return;
   var t0=ac.currentTime+(delay||0),o=ac.createOscillator(),gn=ac.createGain();
@@ -97,8 +111,60 @@ function over(){
   st="over";var nb=score>best;sfx("over");
   if(nb){best=score;try{localStorage.setItem("xlbBest",best)}catch(e){}}
   msg.innerHTML='<span class="big">'+score+'</span><br>'+(nb?"New best! 🎉":"Best: "+best);
-  go.textContent="Play again";ov.classList.remove("hide")
+  go.textContent="Play again";ov.classList.remove("hide");afterOver()
 }
+/* ===== Leaderboard (Firebase Firestore) ===== */
+var FB_PROJECT="xiaolongbao-catch",FB_KEY="AIzaSyApscVG7PRPV0aGfrZc56MPdyvD3oCwxOM";
+function sbOn(){return FB_PROJECT.indexOf("PASTE")<0&&FB_KEY.indexOf("PASTE")<0&&FB_KEY.length>20}
+var FB_BASE="https://firestore.googleapis.com/v1/projects/"+FB_PROJECT+"/databases/(default)/documents";
+function fbTop5(){
+  return fetch(FB_BASE+":runQuery?key="+FB_KEY,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({structuredQuery:{from:[{collectionId:"scores"}],orderBy:[{field:{fieldPath:"score"},direction:"DESCENDING"}],limit:5}})})
+  .then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})
+  .then(function(a){return a.filter(function(x){return x.document}).map(function(x){var f=x.document.fields;return{name:f.name.stringValue,score:+f.score.integerValue}})})
+}
+function fbAdd(n,sc){
+  return fetch(FB_BASE+"/scores?key="+FB_KEY,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({fields:{name:{stringValue:n},score:{integerValue:String(sc)},createdAt:{timestampValue:new Date().toISOString()}}})})
+  .then(function(r){if(!r.ok)throw new Error(r.status)})
+}
+var lastScore=0,lbEl=document.getElementById("lb"),entry=document.getElementById("entry"),nm=document.getElementById("nm"),sv=document.getElementById("sv");
+try{nm.value=localStorage.getItem("xlbName")||""}catch(e){}
+function renderLB(rows){
+  lbEl.textContent="";
+  var h=document.createElement("div");h.className="lbh";h.textContent="\ud83c\udfc6 Top 5";lbEl.appendChild(h);
+  if(!rows.length){var e=document.createElement("div");e.textContent="No scores yet. Be the first!";lbEl.appendChild(e);return}
+  rows.forEach(function(r,i){
+    var d=document.createElement("div");d.className="lbr";
+    var a=document.createElement("span");a.textContent=(i+1)+". "+r.name;
+    var b=document.createElement("b");b.textContent=r.score;
+    d.appendChild(a);d.appendChild(b);lbEl.appendChild(d)
+  })
+}
+function refreshLB(cb){
+  if(!sbOn())return;
+  fbTop5()
+    .then(function(rows){renderLB(rows);if(cb)cb(rows)})
+    .catch(function(){lbEl.textContent="Leaderboard offline"})
+}
+function afterOver(){
+  entry.classList.add("hide");lastScore=score;
+  if(!sbOn())return;
+  refreshLB(function(rows){
+    if(score>0&&(rows.length<5||score>rows[rows.length-1].score)){
+      entry.classList.remove("hide");sv.disabled=false;sv.textContent="Save score"
+    }
+  })
+}
+sv.onclick=function(){
+  var n=nm.value.trim().slice(0,12);if(!n)return;
+  try{localStorage.setItem("xlbName",n)}catch(e){}
+  sv.disabled=true;
+  fbAdd(n,lastScore)
+    .then(function(){entry.classList.add("hide");refreshLB()})
+    .catch(function(){sv.disabled=false;sv.textContent="Try again"})
+};
+refreshLB();
 go.onclick=start;
 function pop(t,px,py,c){pops.push({t:t,x:px,y:py,a:1,c:c||"#d85a73"})}
 function addItem(){
@@ -111,7 +177,7 @@ cv.addEventListener("pointerdown",move);
 addEventListener("keydown",function(e){
   if(e.key==="ArrowLeft")x=Math.max(46,x-22);
   if(e.key==="ArrowRight")x=Math.min(W-46,x+22);
-  if((e.key==="Enter"||e.key===" ")&&st!=="play")start()
+  if((e.key==="Enter"||e.key===" ")&&st!=="play"&&e.target.tagName!=="INPUT")start()
 });
 function update(dt){
   clock+=dt;if(bump>0)bump=Math.max(0,bump-dt*40);
